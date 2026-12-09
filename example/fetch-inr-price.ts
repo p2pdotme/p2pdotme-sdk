@@ -8,7 +8,7 @@
 
 import { createPublicClient, formatUnits, http } from "viem";
 import { base } from "viem/chains";
-import { createPrices } from "@p2pdotme/sdk/prices";
+import { createPrices } from "@p2p-foundation/sdk/prices";
 
 // ── CONFIG (edit these) ─────────────────────────────────────────────────
 const RPC_URL = "https://mainnet.base.org";

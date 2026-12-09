@@ -21,8 +21,8 @@ import { createInterface } from "node:readline/promises";
 import { createPublicClient, createWalletClient, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { createOrders } from "@p2pdotme/sdk/orders";
-import type { Order, OrderStatus, OrdersClient } from "@p2pdotme/sdk/orders";
+import { createOrders } from "@p2p-foundation/sdk/orders";
+import type { Order, OrderStatus, OrdersClient } from "@p2p-foundation/sdk/orders";
 
 // ── CONFIG (edit these) ─────────────────────────────────────────────────
 const RPC_URL = "https://mainnet.base.org";
