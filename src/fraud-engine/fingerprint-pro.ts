@@ -27,6 +27,12 @@ const CONFIG_TTL_MS = 5 * 60_000;
 const IDENTIFY_TIMEOUT_MS = 10_000;
 /** How long a capture waits for the screening's activity log id. */
 const LINK_WAIT_MS = 8_000;
+/**
+ * How long a capture waits for the screening's signature. Nothing is billed
+ * while it waits and the engine accepts the signature for 5 minutes, so a
+ * slow network or a wallet prompt that takes a while never loses the capture.
+ */
+const SIGNATURE_WAIT_MS = 60_000;
 
 /**
  * Our Fingerprint proxy subdomains, the only hosts the agent may use as
@@ -214,7 +220,7 @@ export async function captureDevice(params: CaptureDeviceParams): Promise<Device
 		// signature means nothing can be sent, so don't pay to identify.
 		let headers: Record<string, string> | null | undefined;
 		if (params.signedHeaders !== undefined) {
-			headers = await settleWithin(params.signedHeaders, LINK_WAIT_MS, null);
+			headers = await settleWithin(params.signedHeaders, SIGNATURE_WAIT_MS, null);
 			if (!headers) return { status: "skipped", reason: "no_screening_signature" };
 		}
 

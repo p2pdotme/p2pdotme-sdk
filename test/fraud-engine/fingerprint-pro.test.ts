@@ -10,9 +10,14 @@ vi.mock("@fingerprint/agent", () => ({
 }));
 
 // The buy flow's other collectors, so processBuyOrder can run in node.
+// `seonGate.wait`, when set, holds SEON's session until the test releases it.
+const seonGate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
 vi.mock("../../src/fraud-engine/seon", () => ({
 	initSeon: vi.fn(),
-	getSeonSession: vi.fn(async () => "seon-session"),
+	getSeonSession: vi.fn(async () => {
+		if (seonGate.wait) await seonGate.wait;
+		return "seon-session";
+	}),
 	cleanupSeonStorage: vi.fn(),
 }));
 vi.mock("../../src/fraud-engine/device", () => ({
@@ -189,6 +194,53 @@ describe("captureDevice", () => {
 
 		expect(result.status).toBe("sent");
 		expect(bodyOf(fetchSpy.mock.calls[1]).activity_log_id).toBeUndefined();
+	});
+
+	it("waits past 8 seconds for a slow screening signature", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(json(ON))
+			.mockResolvedValueOnce(json({ accepted: true }));
+		agentGet.mockResolvedValueOnce({ event_id: EVENT_ID, sealed_result: null });
+		const headers = { "X-Signer-Address": WALLET_LC, "X-Signature": "0xslow", "X-Timestamp": "1" };
+		let sign: (h: Record<string, string>) => void = () => {};
+		const { captureDevice } = await loadModule();
+
+		const pending = captureDevice({
+			apiUrl: API,
+			signer,
+			trigger: "buy_order",
+			signedHeaders: new Promise((resolve) => {
+				sign = resolve;
+			}),
+		});
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(agentGet).not.toHaveBeenCalled();
+		sign(headers);
+		const result = await pending;
+
+		expect(result.status).toBe("sent");
+		const sent = (fetchSpy.mock.calls[1]?.[1] as RequestInit).headers as Record<string, string>;
+		expect(sent["X-Signature"]).toBe("0xslow");
+		expect(signer.signMessage).not.toHaveBeenCalled();
+	});
+
+	it("gives up on a signature that never comes, after a minute and before identifying", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json(ON));
+		const { captureDevice } = await loadModule();
+
+		const pending = captureDevice({
+			apiUrl: API,
+			signer,
+			trigger: "buy_order",
+			signedHeaders: new Promise(() => {}),
+		});
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(await pending).toEqual({ status: "skipped", reason: "no_screening_signature" });
+		expect(agentGet).not.toHaveBeenCalled();
 	});
 
 	it("asks for the config again after a failed lookup", async () => {
@@ -462,6 +514,37 @@ describe("processBuyOrder with Fingerprint Pro", () => {
 		).headers as Record<string, string>;
 		expect(captureHeaders["X-Signature"]).toBe(screeningHeaders["X-Signature"]);
 		expect(captureHeaders["X-Timestamp"]).toBe(screeningHeaders["X-Timestamp"]);
+	});
+
+	it("hands the signature to the capture without waiting for SEON", async () => {
+		const fetchSpy = routeFetch({ success: true, approved: true, activity_log_id: 7, message: "ok" });
+		agentGet.mockResolvedValue({ event_id: EVENT_ID, sealed_result: null });
+		let release: () => void = () => {};
+		seonGate.wait = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		try {
+			const fe = await engine();
+			const buy = fe.processBuyOrder({ signer, orderDetails, placeOrder: async () => "854999" });
+
+			// SEON still pending, so the screening hasn't gone out, yet the
+			// capture already has the screening's signature and has identified.
+			await vi.waitFor(() => expect(agentGet).toHaveBeenCalledTimes(1));
+			expect(fetchSpy.mock.calls.some((c) => String(c[0]).endsWith("/activity-logs"))).toBe(false);
+
+			release();
+			expect((await buy)._unsafeUnwrap()).toEqual({ status: "placed", orderId: "854999" });
+			await vi.waitFor(() => {
+				const post = fetchSpy.mock.calls.find((c) => String(c[0]).endsWith("/fingerprint-pro"));
+				expect(bodyOf(post)).toMatchObject({ activity_log_id: 7 });
+			});
+			expect(signer.signMessage.mock.calls.map((c) => String(c[0]))).not.toContainEqual(
+				expect.stringMatching(/^fingerprint-pro:/),
+			);
+		} finally {
+			seonGate.wait = null;
+			release();
+		}
 	});
 
 	it("still captures when the screening rejects the order", async () => {

@@ -152,9 +152,13 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 		const [seonSession, deviceDetails, signedHeaders] = await Promise.all([
 			getSeonSession(seonRegion),
 			getDeviceDetails(),
-			getSignedHeaders(params.signer, "activity-log"),
+			// Handed to the device check the moment they exist, not after SEON
+			// and the device details, so a slow collector can't hold it up.
+			getSignedHeaders(params.signer, "activity-log").then((headers) => {
+				onSigned?.(headers);
+				return headers;
+			}),
 		]);
-		onSigned?.(signedHeaders);
 
 		const device = { ...deviceDetails, seonSession };
 
