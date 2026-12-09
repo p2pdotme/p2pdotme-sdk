@@ -11,6 +11,8 @@
  * placed, and no error escapes. Whether to capture, the public key, region,
  * proxy endpoints and which actions to capture on all come from the engine
  * (`GET /fingerprint-pro/config`), so they change without an SDK release.
+ * The one exception is where the agent's script may load from: only the
+ * hosts in `ENDPOINT_HOSTS`, fixed here.
  */
 
 import type { Agent, StartOptions } from "@fingerprint/agent";
@@ -25,6 +27,40 @@ const CONFIG_TTL_MS = 5 * 60_000;
 const IDENTIFY_TIMEOUT_MS = 10_000;
 /** How long a capture waits for the screening's activity log id. */
 const LINK_WAIT_MS = 8_000;
+
+/**
+ * Our Fingerprint proxy subdomains, the only hosts the agent may use as
+ * endpoints. The agent imports its script from its endpoints and runs it in
+ * the page, so the engine's config must never decide where an app loads
+ * JavaScript from. An endpoint anywhere else is ignored, and the agent falls
+ * back to Fingerprint's own hosts. Adding a host takes an SDK release.
+ */
+const ENDPOINT_HOSTS: ReadonlySet<string> = new Set([
+	"edge.p2p.me",
+	"edge.p2p.lol",
+	"edge.coins.me",
+	"edge.payqr.pro",
+]);
+
+/** The engine's endpoints that are plain https URLs on `ENDPOINT_HOSTS`. */
+function allowedEndpoints(endpoints: unknown): string[] {
+	if (!Array.isArray(endpoints)) return [];
+	return endpoints.filter((endpoint): endpoint is string => {
+		if (typeof endpoint !== "string") return false;
+		try {
+			const url = new URL(endpoint);
+			return (
+				url.protocol === "https:" &&
+				url.port === "" &&
+				url.username === "" &&
+				url.password === "" &&
+				ENDPOINT_HOSTS.has(url.hostname)
+			);
+		} catch {
+			return false;
+		}
+	});
+}
 
 const configs = new Map<
 	string,
@@ -92,7 +128,11 @@ export function loadDeviceCheckConfig(apiUrl: string): Promise<DeviceCheckConfig
 }
 
 function agentKey(config: DeviceCheckConfig): string {
-	return [config.public_key, config.region ?? "", (config.endpoints ?? []).join(",")].join("|");
+	return [
+		config.public_key,
+		config.region ?? "",
+		allowedEndpoints(config.endpoints).join(","),
+	].join("|");
 }
 
 /**
@@ -102,7 +142,7 @@ function agentKey(config: DeviceCheckConfig): string {
  * waiting on it, the agent leaves an unhandled promise rejection behind,
  * which the apps' Sentry would report on every page load.
  */
-function loadAgent(config: DeviceCheckConfig): Promise<Agent | null> {
+function loadAgent(config: DeviceCheckConfig, logger: Logger): Promise<Agent | null> {
 	const key = agentKey(config);
 	const cached = agents.get(key);
 	if (cached) return cached;
@@ -118,8 +158,14 @@ function loadAgent(config: DeviceCheckConfig): Promise<Agent | null> {
 			urlHashing: { path: true, query: true, fragment: true },
 			integrationInfo: ["p2pdotme-sdk"],
 		};
-		if (config.endpoints && config.endpoints.length > 0) {
-			options.endpoints = config.endpoints;
+		const endpoints = allowedEndpoints(config.endpoints);
+		const ignored =
+			(Array.isArray(config.endpoints) ? config.endpoints.length : 0) - endpoints.length;
+		if (ignored > 0) {
+			logger.warn("Fingerprint Pro endpoints ignored: not an allowed https host", { ignored });
+		}
+		if (endpoints.length > 0) {
+			options.endpoints = endpoints;
 		}
 		return start(options);
 	})().catch(() => null);
@@ -172,7 +218,7 @@ export async function captureDevice(params: CaptureDeviceParams): Promise<Device
 			if (!headers) return { status: "skipped", reason: "no_screening_signature" };
 		}
 
-		const agent = await loadAgent(config);
+		const agent = await loadAgent(config, logger);
 		if (!agent) return { status: "unavailable", reason: "agent_load_failed" };
 
 		const wallet = params.signer.address.toLowerCase();

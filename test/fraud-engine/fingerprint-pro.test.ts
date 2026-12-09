@@ -48,7 +48,7 @@ const ON = {
 	enabled: true,
 	public_key: "pk_test",
 	region: "ap",
-	endpoints: ["https://fp.p2p.me"],
+	endpoints: ["https://edge.p2p.me"],
 	triggers: ["buy_order", "b2b_buy_order"],
 };
 
@@ -117,7 +117,7 @@ describe("captureDevice", () => {
 			expect.objectContaining({
 				apiKey: "pk_test",
 				region: "ap",
-				endpoints: ["https://fp.p2p.me"],
+				endpoints: ["https://edge.p2p.me"],
 				urlHashing: { path: true, query: true, fragment: true },
 			}),
 		);
@@ -254,6 +254,51 @@ describe("captureDevice", () => {
 		expect(configCalls).toHaveLength(1);
 		expect(agentStart).toHaveBeenCalledTimes(1);
 		expect(agentGet).toHaveBeenCalledTimes(2);
+	});
+
+	it("loads Fingerprint's script only from our own edge hosts", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+			String(input).includes("/config")
+				? json({
+						...ON,
+						endpoints: [
+							"https://evil.example",
+							"http://edge.p2p.me",
+							"https://edge.p2p.me:8443",
+							"https://user@edge.coins.me",
+							"https://edge.payqr.pro.evil.example",
+							"//edge.p2p.me",
+							42,
+							"https://edge.p2p.lol",
+						],
+					})
+				: json({ accepted: true }),
+		);
+		agentGet.mockResolvedValueOnce({ event_id: EVENT_ID, sealed_result: null });
+		const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+		const { captureDevice } = await loadModule();
+
+		const result = await captureDevice({ apiUrl: API, signer, trigger: "buy_order", logger });
+
+		expect(result).toEqual({ status: "sent", eventId: EVENT_ID });
+		expect(agentStart).toHaveBeenCalledWith(expect.objectContaining({ endpoints: ["https://edge.p2p.lol"] }));
+		expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("endpoints ignored"), { ignored: 7 });
+	});
+
+	it("falls back to Fingerprint's own hosts when no endpoint is allowed", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+			String(input).includes("/config")
+				? json({ ...ON, endpoints: ["https://cdn.evil.example/fp"] })
+				: json({ accepted: true }),
+		);
+		agentGet.mockResolvedValueOnce({ event_id: EVENT_ID, sealed_result: null });
+		const { captureDevice } = await loadModule();
+
+		const result = await captureDevice({ apiUrl: API, signer, trigger: "buy_order" });
+
+		expect(result).toEqual({ status: "sent", eventId: EVENT_ID });
+		expect(agentStart).toHaveBeenCalledTimes(1);
+		expect(agentStart).toHaveBeenCalledWith(expect.not.objectContaining({ endpoints: expect.anything() }));
 	});
 
 	it("starts a fresh agent after a failed identification", async () => {
