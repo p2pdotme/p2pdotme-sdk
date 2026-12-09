@@ -1,6 +1,6 @@
 {
-  "name": "@p2pdotme/sdk",
-  "version": "1.3.14",
+  "name": "@p2p-foundation/sdk",
+  "version": "1.0.1",
   "description": "P2P.me SDK",
   "license": "MIT",
   "type": "module",
