@@ -4,10 +4,13 @@ import { getDeviceDetails } from "./device";
 import { encryptPayload } from "./encryption";
 import { FraudEngineError } from "./errors";
 import { getFingerprint as getFingerprintResult, loadFingerprintAgent } from "./fingerprint";
+import { captureDevice, prepareDeviceCheck } from "./fingerprint-pro";
 import { cleanupSeonStorage as cleanupSeon, getSeonSession, initSeon } from "./seon";
 import { getSignedHeaders } from "./signing";
 import type {
 	BuyOrderDetails,
+	DeviceCaptureResult,
+	DeviceTrigger,
 	FingerprintLogResult,
 	FraudCheckApiResponse,
 	FraudCheckResult,
@@ -90,12 +93,57 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 		);
 	}
 
-	async function checkBuyOrderInternal(params: {
+	/**
+	 * Fingerprint Pro capture beside a screening. Not awaited: the order never
+	 * waits for it. It sends once the screening answers (to join the two) or
+	 * after a short cap, and swallows every error.
+	 */
+	/**
+	 * Run the buy screening with a Fingerprint Pro capture beside it. The
+	 * capture is never awaited and reuses the screening's own signed headers,
+	 * so the wallet is never asked to sign a second message.
+	 */
+	function screenWithCapture(params: {
 		signer: FraudEngineSigner;
 		orderDetails: BuyOrderDetails;
 		userDetails?: UserDetails;
 		orderSource?: string;
 	}): Promise<FraudCheckApiResponse> {
+		let settleHeaders: (headers: Record<string, string> | null) => void = () => {};
+		const signedHeaders = new Promise<Record<string, string> | null>((resolve) => {
+			settleHeaders = resolve;
+		});
+		const screening = checkBuyOrderInternal(params, settleHeaders);
+		// Screening failed before it signed: the capture then has no signature
+		// to reuse and is skipped (settling twice is a no-op).
+		screening.then(
+			() => settleHeaders(null),
+			() => settleHeaders(null),
+		);
+		void captureDevice({
+			apiUrl,
+			signer: params.signer,
+			trigger: "buy_order",
+			source: params.orderSource,
+			logger,
+			signedHeaders,
+			activityLogId: screening.then(
+				(data) => data.activity_log_id,
+				() => null,
+			),
+		});
+		return screening;
+	}
+
+	async function checkBuyOrderInternal(
+		params: {
+			signer: FraudEngineSigner;
+			orderDetails: BuyOrderDetails;
+			userDetails?: UserDetails;
+			orderSource?: string;
+		},
+		onSigned?: (headers: Record<string, string>) => void,
+	): Promise<FraudCheckApiResponse> {
 		logger.info("Checking buy order for fraud", {
 			currency: params.orderDetails.currency,
 			fiatAmount: params.orderDetails.fiatAmount,
@@ -106,6 +154,7 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 			getDeviceDetails(),
 			getSignedHeaders(params.signer, "activity-log"),
 		]);
+		onSigned?.(signedHeaders);
 
 		const device = { ...deviceDetails, seonSession };
 
@@ -184,6 +233,10 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 					cause: String(cause),
 				});
 			}
+			// Fingerprint Pro: fetch the config (and preload the agent's code)
+			// in the background. Never blocks init, bills nothing, and doesn't
+			// start Fingerprint's agent (that waits for a buy).
+			if (!configError) prepareDeviceCheck(apiUrl);
 			logger.info("Fraud engine initialized");
 		},
 
@@ -194,8 +247,9 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 			orderSource?: string;
 		}): ResultAsync<FraudCheckResult, FraudEngineError> {
 			if (configError) return errAsync(configError);
+			const screening = screenWithCapture(params);
 			return ResultAsync.fromPromise(
-				checkBuyOrderInternal(params).then((data) => ({
+				screening.then((data) => ({
 					approved: data.approved,
 					activityLogId: data.activity_log_id,
 					message: data.message,
@@ -224,9 +278,11 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 				(async () => {
 					let activityLogId: number | null = null;
 
-					// Step 1: Fraud check (fail-open)
+					// Step 1: Fraud check (fail-open). The Fingerprint Pro
+					// capture runs beside it and is never awaited.
+					const screening = screenWithCapture(params);
 					try {
-						const fraudCheck = await checkBuyOrderInternal(params);
+						const fraudCheck = await screening;
 						if (!fraudCheck.approved) {
 							return { status: "rejected" as const, message: fraudCheck.message };
 						}
@@ -330,6 +386,23 @@ export function createFraudEngine(config: FraudEngineConfig): FraudEngine {
 					});
 				},
 			);
+		},
+
+		captureDevice(params: {
+			signer: FraudEngineSigner;
+			trigger: DeviceTrigger;
+			source?: string;
+			activityLogId?: number | null | PromiseLike<number | null | undefined>;
+			signedHeaders?:
+				| Record<string, string>
+				| null
+				| PromiseLike<Record<string, string> | null | undefined>;
+			orderId?: string;
+		}): Promise<DeviceCaptureResult> {
+			if (configError) {
+				return Promise.resolve({ status: "disabled", reason: "config_invalid" });
+			}
+			return captureDevice({ apiUrl, logger, ...params });
 		},
 
 		async getFingerprint() {

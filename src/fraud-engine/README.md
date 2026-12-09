@@ -24,6 +24,7 @@ The fraud engine collects the minimum signals needed to score risk:
 - **Order context** — the amount, currency, fee, and recipient address of the order being placed.
 - **User context (optional)** — login method and contact identifiers, passed only if the consumer chooses to forward them.
 - **Wallet address** — the subject wallet placing the order, plus a signed proof of control.
+- **Fingerprint Pro event id (when the engine enables it)** — at the moment of a buy order, the device is identified by [Fingerprint Pro](https://fingerprint.com/) with the wallet as `linkedId`. Only the event id is sent to the fraud backend, which reads the result from Fingerprint server-side. Page paths, queries and fragments are hashed before they reach Fingerprint; only the page's host is kept.
 
 Payloads are encrypted before leaving the browser and bound to the request via AEAD, so they can only be decrypted by the fraud backend.
 
@@ -33,7 +34,17 @@ Payloads are encrypted before leaving the browser and bound to the request via A
 bun add @p2pdotme/sdk
 ```
 
-The fraud engine pulls in `@fingerprintjs/fingerprintjs` and `@seontechnologies/seon-javascript-sdk` as direct dependencies — no extra setup required.
+The fraud engine pulls in `@fingerprintjs/fingerprintjs`, `@fingerprint/agent` and `@seontechnologies/seon-javascript-sdk` as direct dependencies — no extra setup required. `@fingerprint/agent` is loaded lazily, only when the engine turns Fingerprint Pro on.
+
+If your site sends a Content-Security-Policy header, allow Fingerprint Pro:
+
+```
+script-src  https://fpnpmcdn.net
+connect-src https://api.fpjs.io https://*.api.fpjs.io
+worker-src  blob:
+```
+
+Without these the capture is simply skipped; orders are not affected.
 
 ## Usage
 
@@ -125,13 +136,26 @@ type ProcessBuyOrderResult =
 
 Runs the fraud check only. Returns a `FraudCheckResult` with a `linkOrder(orderId)` method for manual linking after placement. Use this when you need finer control over the order-placement step.
 
+### `captureDevice({ signer, trigger, source?, activityLogId?, orderId? })`
+
+Fingerprint Pro device capture for a buy order placed without `processBuyOrder` / `checkBuyOrder` (those capture on their own). Only buy orders are checked; pay and sell orders never are.
+
+```ts
+// When the user confirms the buy. Don't await it; it never throws.
+void fraudEngine.captureDevice({ signer, trigger: "buy_order", source: "my-app" });
+```
+
+Returns `{ status: "sent" | "disabled" | "skipped" | "unavailable" | "failed", eventId?, reason? }`. Each successful identification is billed, so call it when the user commits to the buy, not on page load. The engine decides which triggers it wants (`skipped` otherwise) and can switch capture off per site without an SDK release.
+
+Custom integrations that don't use `createFraudEngine` can import the standalone `captureDevice({ apiUrl, signer, trigger, ... })` from `@p2pdotme/sdk/fraud-engine`. Pass `signedHeaders` (the `X-Signer-Address`, `X-Signature` and `X-Timestamp` headers your screening request was signed with, or a promise of them) so the wallet isn't asked to sign a second message; without it the capture signs its own. `processBuyOrder` and `checkBuyOrder` already reuse the screening's signature.
+
 ### `logFingerprint({ signer })`
 
 Logs the current device's FingerprintJS visitor ID against the wallet address. Useful at login to build a device-to-wallet history independent of any order activity.
 
 ### `init()`
 
-Initializes SEON and preloads the FingerprintJS agent. Called automatically by `SdkProvider` on mount — only call manually in non-React environments.
+Initializes SEON, preloads the FingerprintJS agent and, when the engine has Fingerprint Pro on, fetches its config and starts the Pro agent in the background (no identification, so nothing is billed). Called automatically by `SdkProvider` on mount — only call manually in non-React environments.
 
 ### `cleanupSeonStorage()`
 

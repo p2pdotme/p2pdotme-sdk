@@ -120,6 +120,7 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@fingerprint/agent": "4.1.9",
     "@fingerprintjs/fingerprintjs": "5.1.0",
     "@seontechnologies/seon-javascript-sdk": "6.10.2",
     "neverthrow": "8.2.0",
