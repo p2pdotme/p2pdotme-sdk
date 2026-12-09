@@ -3,7 +3,7 @@ import type { FraudEngineSigner } from "./types";
 
 export async function getSignedHeaders(
 	signer: FraudEngineSigner,
-	action: "activity-log" | "link-order" | "fingerprint-log",
+	action: "activity-log" | "link-order" | "fingerprint-log" | "fingerprint-pro",
 ): Promise<Record<string, string>> {
 	// The signed message binds BOTH addresses: the key that produces the
 	// signature (the admin EOA for AA smart wallets) and the subject the

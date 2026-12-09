@@ -129,10 +129,96 @@ export type ProcessBuyOrderResult =
 	| { readonly status: "placed"; readonly orderId: string }
 	| { readonly status: "rejected"; readonly message: string };
 
+// ── Fingerprint Pro device capture ─────────────────────────────────────
+
+/**
+ * The buy flow a device capture belongs to. Only buy orders are checked:
+ * `buy_order` (retail, `/activity-logs`) or `b2b_buy_order` (partner
+ * checkout, `/activity-logs/b2b-buy-order`).
+ */
+export type DeviceTrigger = "buy_order" | "b2b_buy_order";
+
+/** What `GET {apiUrl}/fingerprint-pro/config` returns. */
+export interface DeviceCheckConfig {
+	readonly enabled: boolean;
+	/** Fingerprint public (browser) API key. */
+	readonly public_key?: string;
+	readonly region?: "us" | "eu" | "ap";
+	/** Custom-subdomain / proxy endpoints for the agent, if any. */
+	readonly endpoints?: readonly string[];
+	/** Actions the engine wants captured. Others are skipped (cost). */
+	readonly triggers?: readonly string[];
+}
+
+export type DeviceCaptureStatus =
+	/** Event id sent to the fraud engine. */
+	| "sent"
+	/** The engine has capture switched off for this page. */
+	| "disabled"
+	/** Capture is on, but not for this trigger. */
+	| "skipped"
+	/** No identification (no browser, ad blocker, CSP, timeout). */
+	| "unavailable"
+	/** Identified, but sending to the engine failed. */
+	| "failed";
+
+export interface DeviceCaptureResult {
+	readonly status: DeviceCaptureStatus;
+	/** Fingerprint event id, when one was obtained. */
+	readonly eventId?: string;
+	/** Short machine-readable reason for anything other than "sent". */
+	readonly reason?: string;
+}
+
+export interface CaptureDeviceParams {
+	/** Fraud engine base URL including `/api/v1` (same as the screening URL). */
+	readonly apiUrl: string;
+	readonly signer: FraudEngineSigner;
+	readonly trigger: DeviceTrigger;
+	/** Your app or product tag, e.g. the screening `orderSource`. */
+	readonly source?: string;
+	/**
+	 * The screening's `activity_log_id`, or a promise of it. Lets the engine
+	 * join this capture to the screening. Waited on for at most 8 seconds.
+	 */
+	readonly activityLogId?: number | null | PromiseLike<number | null | undefined>;
+	/**
+	 * The signed headers (`X-Signer-Address`, `X-Signature`, `X-Timestamp`)
+	 * the buy screening was sent with, or a promise of them. Reusing them means
+	 * the wallet is never asked to sign again. When given but it resolves to
+	 * nothing (the screening never signed), the capture is skipped before any
+	 * billed identification. When omitted, the capture signs its own message.
+	 */
+	readonly signedHeaders?:
+		| Record<string, string>
+		| null
+		| PromiseLike<Record<string, string> | null | undefined>;
+	/** On-chain order id, if already known. */
+	readonly orderId?: string;
+	readonly logger?: Logger;
+}
+
 // ── FraudEngine instance ───────────────────────────────────────────────
 
 export interface FraudEngine {
 	init(): Promise<void>;
+
+	/**
+	 * Fingerprint Pro device capture for a buy order that doesn't go through
+	 * `processBuyOrder` / `checkBuyOrder` (those capture on their own).
+	 * Fire-and-forget: never throws, never needs awaiting.
+	 */
+	captureDevice(params: {
+		signer: FraudEngineSigner;
+		trigger: DeviceTrigger;
+		source?: string;
+		activityLogId?: number | null | PromiseLike<number | null | undefined>;
+		signedHeaders?:
+			| Record<string, string>
+			| null
+			| PromiseLike<Record<string, string> | null | undefined>;
+		orderId?: string;
+	}): Promise<DeviceCaptureResult>;
 
 	/**
 	 * Low-level: run fraud check only. Returns result with `linkOrder()` for manual linking.
