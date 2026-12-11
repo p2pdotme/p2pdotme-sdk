@@ -187,7 +187,9 @@ export interface CaptureDeviceParams {
 	 * the buy screening was sent with, or a promise of them. Reusing them means
 	 * the wallet is never asked to sign again. When given but it resolves to
 	 * nothing (the screening never signed), the capture is skipped before any
-	 * billed identification. When omitted, the capture signs its own message.
+	 * billed identification. Waited on for up to a minute (nothing is billed
+	 * meanwhile), so settle it as soon as the screening is signed, not when it
+	 * answers. When omitted, the capture signs its own message.
 	 */
 	readonly signedHeaders?:
 		| Record<string, string>

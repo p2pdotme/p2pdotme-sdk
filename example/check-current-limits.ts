@@ -10,7 +10,7 @@
 
 import { createPublicClient, http } from "viem";
 import { base } from "viem/chains";
-import { createProfile } from "@p2pdotme/sdk/profile";
+import { createProfile } from "@p2p-foundation/sdk/profile";
 
 // ── CONFIG (edit these) ─────────────────────────────────────────────────
 const RPC_URL = "https://mainnet.base.org";
