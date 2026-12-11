@@ -27,7 +27,7 @@ import {
 	createZkkyc,
 	type SocialPlatform,
 	type SocialVerifyParams,
-} from "@p2pdotme/sdk/zkkyc";
+} from "@p2p-foundation/sdk/zkkyc";
 
 // ── CONFIG (edit these) ─────────────────────────────────────────────────
 /** Base URL of a running reclaim-session-service — it holds the Reclaim app secret. */

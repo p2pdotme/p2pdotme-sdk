@@ -46,6 +46,8 @@ worker-src  blob:
 
 Without these the capture is simply skipped; orders are not affected.
 
+When the engine serves the page through one of our Fingerprint proxy subdomains (`edge.p2p.me`, `edge.p2p.lol`, `edge.coins.me`, `edge.payqr.pro`), also allow that host in `script-src` and `connect-src`. The SDK only ever loads Fingerprint's script from those hosts or from Fingerprint's own: any other endpoint in the engine's config is ignored, so the engine can't choose where your page loads JavaScript from.
+
 ## Usage
 
 ### React (recommended)
@@ -155,7 +157,7 @@ Logs the current device's FingerprintJS visitor ID against the wallet address. U
 
 ### `init()`
 
-Initializes SEON, preloads the FingerprintJS agent and, when the engine has Fingerprint Pro on, fetches its config and starts the Pro agent in the background (no identification, so nothing is billed). Called automatically by `SdkProvider` on mount — only call manually in non-React environments.
+Initializes SEON, preloads the FingerprintJS agent and, when the engine has Fingerprint Pro on, fetches its config and preloads the Pro agent's code (the agent itself starts only at a buy, so nothing is billed and nothing loads from Fingerprint). Called automatically by `SdkProvider` on mount — only call manually in non-React environments.
 
 ### `cleanupSeonStorage()`
 

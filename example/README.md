@@ -1,6 +1,6 @@
 # Examples
 
-Runnable scripts demonstrating `@p2pdotme/sdk`. Each file is self-contained —
+Runnable scripts demonstrating `@p2p-foundation/sdk`. Each file is self-contained —
 open one, edit the `CONFIG` block at the top, run it.
 
 ## Running
@@ -12,7 +12,7 @@ bun run build                          # build the SDK once
 bun run example/fetch-inr-price.ts     # or any other script
 ```
 
-The scripts import from `@p2pdotme/sdk/*` subpaths, which resolve against the
+The scripts import from `@p2p-foundation/sdk/*` subpaths, which resolve against the
 built `dist/` via the root `package.json` self-reference.
 
 ## Scripts
@@ -40,7 +40,7 @@ top of the script.
 
 ## Fraud engine (INR buy orders)
 
-`make-buy-order.ts` runs a fraud pre-check via `@p2pdotme/sdk/fraud-engine`
+`make-buy-order.ts` runs a fraud pre-check via `@p2p-foundation/sdk/fraud-engine`
 when `CURRENCY === "INR"`. Fill in `FRAUD_ENGINE_API_URL` and
 `FRAUD_ENGINE_ENCRYPTION_KEY` in the script's CONFIG block. The fraud engine
 is designed for browsers (device fingerprints + SEON session); running it

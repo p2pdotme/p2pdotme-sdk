@@ -9,7 +9,7 @@
 
 import { createPublicClient, http } from "viem";
 import { base } from "viem/chains";
-import { createOrders } from "@p2pdotme/sdk/orders";
+import { createOrders } from "@p2p-foundation/sdk/orders";
 
 // ── CONFIG (edit these) ─────────────────────────────────────────────────
 const RPC_URL = "https://mainnet.base.org";
