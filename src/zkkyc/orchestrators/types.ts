@@ -74,13 +74,15 @@ export interface ReclaimFlowParams {
 	readonly onStatus?: (status: ReclaimStatus) => void;
 	/** AbortSignal to cancel polling. */
 	readonly signal?: AbortSignal;
-	/** Polling interval in ms. Defaults to 5000. */
+	/** Polling interval in ms. Defaults to 5000; v2 never polls faster than every 4000. */
 	readonly pollingIntervalMs?: number;
 }
 
 export type ReclaimStatus =
 	| { type: "session_created"; sessionId: string; requestUrl: string }
 	| { type: "polling_started"; sessionId: string }
+	/** v2 only: the service rate-limited a status read; the next read waits `retryAfterMs`. */
+	| { type: "rate_limited"; retryAfterMs: number }
 	| { type: "proof_received" }
 	| { type: "proof_transformed" };
 

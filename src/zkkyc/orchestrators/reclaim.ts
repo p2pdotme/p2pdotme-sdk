@@ -1,5 +1,7 @@
 import { ResultAsync } from "neverthrow";
+import { validate } from "../../validation";
 import { ZkkycError, type ZkkycErrorCode } from "../errors";
+import { ZodReclaimApiSchema } from "../validation";
 import type { ReclaimFlowParams, ReclaimProofResult, ReclaimSession } from "./types";
 import { SOCIAL_PLATFORM_NAMES } from "./types";
 
@@ -44,7 +46,20 @@ const BUILDER_FAILURES = new Map<string, { code: ZkkycErrorCode; message: string
 	["expired", { code: "RECLAIM_SESSION_EXPIRED", message: "Reclaim session expired" }],
 ]);
 
+/** Builder sessions are polled no faster than this; the service budgets polls per session. */
+const BUILDER_MIN_POLL_MS = 4000;
+/** How long the service may stay unreachable (network errors, 5xx) before polling gives up. */
+const BUILDER_MAX_UNREACHABLE_MS = 2 * 60 * 1000;
+/** Grace past the session's `expiresAt`, so a result that lands just in time is still read. */
+const BUILDER_EXPIRY_MARGIN_MS = 2 * 60 * 1000;
+
 type TransformForOnchain = (proof: unknown) => unknown;
+
+type BuilderPoll =
+	| { kind: "proofs"; proofs: unknown[] }
+	| { kind: "pending" }
+	| { kind: "unreachable"; waitMs: number }
+	| { kind: "rate_limited"; waitMs: number };
 
 /**
  * Initializes a Reclaim social verification flow and returns a session. The
@@ -61,6 +76,14 @@ export function createReclaimFlow(
 ): ResultAsync<ReclaimSession, ZkkycError> {
 	return ResultAsync.fromPromise(
 		(async () => {
+			const api = validate(
+				ZodReclaimApiSchema,
+				params.api,
+				(message, cause) =>
+					new ZkkycError(`Invalid Reclaim api: ${message}`, { code: "VALIDATION_ERROR", cause }),
+			);
+			if (api.isErr()) throw api.error;
+
 			// biome-ignore lint/suspicious/noExplicitAny: optional peer dependency
 			const mod: any = await import("@reclaimprotocol/js-sdk").catch(() => {
 				throw new ZkkycError(
@@ -70,7 +93,7 @@ export function createReclaimFlow(
 			});
 			const { ReclaimProofRequest, transformForOnchain } = mod;
 
-			if (params.api === "v2") return createBuilderSession(params, transformForOnchain);
+			if (api.value === "v2") return createBuilderSession(params, transformForOnchain);
 
 			const {
 				platform,
@@ -177,7 +200,6 @@ function serviceUrl(params: ReclaimFlowParams, path: string): string {
 	return `${params.sessionEndpoint.replace(/\/$/, "")}${path}`;
 }
 
-/** POSTs the session request (the same body for /v1 and /v2) and returns the parsed JSON. */
 async function mintSession(params: ReclaimFlowParams, path: string): Promise<unknown> {
 	const { tenant, platform, walletAddress, redirectUrl, locale, signal } = params;
 	if (!redirectUrl) {
@@ -204,7 +226,6 @@ async function mintSession(params: ReclaimFlowParams, path: string): Promise<unk
 	return response.json();
 }
 
-/** Applies the GitHub eligibility check and transforms each proof for `socialVerify`. */
 function finishProofs(
 	params: ReclaimFlowParams,
 	sessionId: string,
@@ -234,8 +255,8 @@ function finishProofs(
 	} as ReclaimProofResult;
 }
 
-/** Waits `ms`, returning early when `signal` aborts. */
 function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.resolve();
 	return new Promise((resolve) => {
 		const done = () => {
 			clearTimeout(timer);
@@ -252,43 +273,84 @@ function retryAfterMs(response: Response): number {
 	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
 }
 
+function parseUrl(value: unknown): URL | null {
+	if (typeof value !== "string") return null;
+	try {
+		return new URL(value);
+	} catch {
+		return null;
+	}
+}
+
+function isLocalhost(url: URL): boolean {
+	return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+}
+
 /**
  * The /v2 (Reclaim Builder) flow. Builder delivers the proof to the session
- * service, not the browser, so the SDK polls the service. Rate limits, a store
- * outage, 5xx and network errors are transient: polling continues until the
- * session ends, the caller aborts, or the service reports the session unknown.
+ * service, not the browser, so the SDK polls the service. Rate limits are
+ * waited out; network errors and 5xx are retried for up to
+ * BUILDER_MAX_UNREACHABLE_MS in a row. Polling also ends at the session's
+ * expiry (plus a margin), on a terminal status, or on abort.
  */
 async function createBuilderSession(
 	params: ReclaimFlowParams,
 	transformForOnchain: TransformForOnchain,
 ): Promise<ReclaimSession> {
 	const { platform, sessionId: existingSessionId, onStatus, signal } = params;
-	const pollingIntervalMs = params.pollingIntervalMs ?? 5000;
+	const requested = params.pollingIntervalMs ?? 5000;
+	const pollingIntervalMs = Number.isFinite(requested)
+		? Math.max(requested, BUILDER_MIN_POLL_MS)
+		: 5000;
+	const maxUnreachable = Math.ceil(BUILDER_MAX_UNREACHABLE_MS / pollingIntervalMs);
+
+	const endpoint = parseUrl(params.sessionEndpoint);
+	if (!endpoint || (endpoint.protocol !== "https:" && endpoint.protocol !== "http:")) {
+		throw new ZkkycError("sessionEndpoint must be an absolute http(s) URL", {
+			code: "VALIDATION_ERROR",
+			context: { sessionEndpoint: params.sessionEndpoint },
+		});
+	}
 
 	let sessionId: string;
 	let requestUrl = "";
+	let expiresAtMs: number | undefined;
 
 	if (existingSessionId) {
 		sessionId = existingSessionId;
 	} else {
-		const data = (await mintSession(params, "/v2/reclaim/sessions")) as BuilderSessionResponse;
-		if (typeof data?.sessionId !== "string" || typeof data?.verificationUrl !== "string") {
-			throw new ZkkycError("Reclaim session service returned an incomplete response", {
+		const data = (await mintSession(
+			params,
+			"/v2/reclaim/sessions",
+		)) as Partial<BuilderSessionResponse> | null;
+		const verificationUrl = parseUrl(data?.verificationUrl);
+		const urlOk =
+			verificationUrl !== null &&
+			(verificationUrl.protocol === "https:" ||
+				(verificationUrl.protocol === "http:" && isLocalhost(verificationUrl)));
+		if (typeof data?.sessionId !== "string" || data.sessionId === "" || !urlOk) {
+			throw new ZkkycError("Reclaim session service returned an invalid session", {
 				code: "RECLAIM_SESSION_ENDPOINT_FAILED",
 				context: { platform },
 			});
 		}
 		sessionId = data.sessionId;
-		requestUrl = data.verificationUrl;
+		requestUrl = data.verificationUrl as string;
+		const expiry = typeof data.expiresAt === "string" ? Date.parse(data.expiresAt) : Number.NaN;
+		if (Number.isFinite(expiry)) expiresAtMs = expiry;
 		onStatus?.({ type: "session_created", sessionId, requestUrl });
 	}
 
 	const stop = new AbortController();
 	const abortedError = () =>
 		new ZkkycError("Reclaim polling aborted", { code: "RECLAIM_POLLING_ABORTED" });
+	const endpointError = (message: string, context: Record<string, unknown> = {}) =>
+		new ZkkycError(message, {
+			code: "RECLAIM_SESSION_ENDPOINT_FAILED",
+			context: { sessionId, platform, ...context },
+		});
 
-	/** One status read: the proofs when done, otherwise how long to wait before the next read. */
-	const pollOnce = async (): Promise<{ proofs: unknown[] } | { waitMs: number }> => {
+	const pollOnce = async (): Promise<BuilderPoll> => {
 		let response: Response;
 		try {
 			response = await fetch(
@@ -297,7 +359,7 @@ async function createBuilderSession(
 			);
 		} catch {
 			if (stop.signal.aborted) throw abortedError();
-			return { waitMs: pollingIntervalMs };
+			return { kind: "unreachable", waitMs: pollingIntervalMs };
 		}
 
 		// 400 means a malformed id (e.g. a mangled redirect), which can never exist.
@@ -307,37 +369,56 @@ async function createBuilderSession(
 				context: { sessionId, status: response.status },
 			});
 		}
-		if (response.status === 429 || response.status >= 500) {
-			return { waitMs: Math.max(pollingIntervalMs, retryAfterMs(response)) };
+		if (response.status === 429) {
+			return { kind: "rate_limited", waitMs: Math.max(pollingIntervalMs, retryAfterMs(response)) };
+		}
+		if (response.status >= 500) {
+			return {
+				kind: "unreachable",
+				waitMs: Math.max(pollingIntervalMs, retryAfterMs(response)),
+			};
 		}
 		if (!response.ok) {
-			throw new ZkkycError(`Reclaim session status failed: ${response.status}`, {
-				code: "RECLAIM_SESSION_ENDPOINT_FAILED",
-				context: { sessionId, status: response.status, platform },
+			throw endpointError(`Reclaim session status failed: ${response.status}`, {
+				status: response.status,
 			});
 		}
 
-		const data = (await response.json().catch(() => null)) as BuilderStatusResponse | null;
-		if (data?.status === "success") {
+		let data: BuilderStatusResponse | null;
+		try {
+			data = (await response.json()) as BuilderStatusResponse | null;
+		} catch {
+			if (stop.signal.aborted) throw abortedError();
+			throw endpointError("Reclaim session status was not JSON");
+		}
+		if (typeof data?.status !== "string") {
+			throw endpointError("Reclaim session status had no status");
+		}
+
+		if (data.status === "pending") return { kind: "pending" };
+		if (data.status === "success") {
 			if (!Array.isArray(data.proofs) || data.proofs.length === 0) {
 				throw new ZkkycError("Reclaim session succeeded without proofs", {
 					code: "RECLAIM_PROOF_GENERATION_FAILED",
 					context: { sessionId, status: data.status },
 				});
 			}
-			return { proofs: data.proofs };
+			return { kind: "proofs", proofs: data.proofs };
 		}
 
-		const failure = data?.status ? BUILDER_FAILURES.get(data.status) : undefined;
+		const failure = BUILDER_FAILURES.get(data.status);
 		if (failure) {
 			throw new ZkkycError(failure.message, {
 				code: failure.code,
-				context: { sessionId, status: data?.status, reason: data?.reason },
+				context: { sessionId, status: data.status, reason: data.reason },
 			});
 		}
-
-		return { waitMs: pollingIntervalMs };
+		throw endpointError(`Reclaim session status is unknown: ${data.status}`, {
+			status: data.status,
+		});
 	};
+
+	let navigated = false;
 
 	const pollForProof = async (): Promise<ReclaimProofResult> => {
 		const onAbort = () => stop.abort();
@@ -348,29 +429,68 @@ async function createBuilderSession(
 
 			// The verification link carries the app's redirectUrl, so the user
 			// comes back to the app, which resumes with `sessionId`.
-			if (requestUrl && typeof window !== "undefined") {
+			if (requestUrl && !navigated && typeof window !== "undefined") {
+				navigated = true;
 				window.location.assign(requestUrl);
 			}
 
 			onStatus?.({ type: "polling_started", sessionId });
 
+			let unreachable = 0;
 			while (true) {
 				if (stop.signal.aborted) throw abortedError();
 				const outcome = await pollOnce();
-				if ("proofs" in outcome) {
+				if (stop.signal.aborted) throw abortedError();
+				if (outcome.kind === "proofs") {
 					return finishProofs(params, sessionId, outcome.proofs, transformForOnchain);
 				}
-				await waitUnlessAborted(outcome.waitMs, stop.signal);
+
+				if (outcome.kind === "unreachable") {
+					unreachable += 1;
+					if (unreachable >= maxUnreachable) {
+						throw endpointError("Reclaim session service unreachable", { attempts: unreachable });
+					}
+				} else {
+					unreachable = 0;
+				}
+
+				if (expiresAtMs !== undefined && Date.now() > expiresAtMs + BUILDER_EXPIRY_MARGIN_MS) {
+					throw new ZkkycError("Reclaim session expired", {
+						code: "RECLAIM_SESSION_EXPIRED",
+						context: { sessionId, expiresAt: new Date(expiresAtMs).toISOString() },
+					});
+				}
+
+				if (outcome.kind === "pending") {
+					await waitUnlessAborted(pollingIntervalMs, stop.signal);
+				} else {
+					if (outcome.kind === "rate_limited") {
+						onStatus?.({ type: "rate_limited", retryAfterMs: outcome.waitMs });
+					}
+					await waitUnlessAborted(outcome.waitMs, stop.signal);
+				}
 			}
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 		}
 	};
 
+	let running: ResultAsync<ReclaimProofResult, ZkkycError> | null = null;
+
 	return {
 		sessionId,
 		requestUrl,
-		start: () => ResultAsync.fromPromise(pollForProof(), toZkkycError),
+		start: () => {
+			if (!running) {
+				running = ResultAsync.fromPromise(
+					pollForProof().finally(() => {
+						running = null;
+					}),
+					toZkkycError,
+				);
+			}
+			return running;
+		},
 		abort: () => stop.abort(),
 	};
 }

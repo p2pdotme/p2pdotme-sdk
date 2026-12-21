@@ -74,15 +74,57 @@ function mockFetch(...responses: (Response | Error | (() => Response | Error))[]
 	return fn;
 }
 
+/** Advances fake time in poll-sized steps until the promise settles. */
+async function settle<T>(promise: PromiseLike<T>, stepMs = 1000, maxSteps = 2000): Promise<T> {
+	let done = false;
+	const settled = Promise.resolve(promise).finally(() => {
+		done = true;
+	});
+	for (let i = 0; i < maxSteps && !done; i++) await vi.advanceTimersByTimeAsync(stepMs);
+	return settled;
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
+describe("createReclaimFlow param validation", () => {
+	it.each([["v3"], [2], ["V2"], [null]])("rejects api %j with VALIDATION_ERROR", async (api) => {
+		const fetchMock = mockFetch(created());
+		const error = (
+			await createReclaimFlow({ ...BASE, api: api as unknown as "v2" })
+		)._unsafeUnwrapErr();
+		expect(error.code).toBe("VALIDATION_ERROR");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["/reclaim"],
+		["reclaim.p2p.me"],
+		["ftp://reclaim.p2p.me"],
+		[""],
+	])("v2 rejects sessionEndpoint %j before any request", async (sessionEndpoint) => {
+		const fetchMock = mockFetch(created());
+		const error = (await createReclaimFlow({ ...BASE, sessionEndpoint }))._unsafeUnwrapErr();
+		expect(error.code).toBe("VALIDATION_ERROR");
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		const resumed = await createReclaimFlow({ ...BASE, sessionEndpoint, sessionId: SESSION_ID });
+		expect(resumed._unsafeUnwrapErr().code).toBe("VALIDATION_ERROR");
+	});
+});
+
 describe("createReclaimFlow api: v2", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-12-22T11:50:00Z"));
+	});
+
 	it("creates the session with the /v1 body and exposes the verification URL", async () => {
 		const fetchMock = mockFetch(created());
 		const statuses: ReclaimStatus[] = [];
@@ -131,10 +173,33 @@ describe("createReclaimFlow api: v2", () => {
 		expect(error.context).toMatchObject({ status: code });
 	});
 
-	it("fails session creation on an incomplete response", async () => {
-		mockFetch(json({ sessionId: SESSION_ID }));
+	it.each([
+		["no verificationUrl", { sessionId: SESSION_ID }],
+		["an empty sessionId", { sessionId: "", verificationUrl: VERIFICATION_URL }],
+		["a non-string sessionId", { sessionId: 7, verificationUrl: VERIFICATION_URL }],
+		["a relative verificationUrl", { sessionId: SESSION_ID, verificationUrl: "/share/verifier" }],
+		[
+			"an http verificationUrl off localhost",
+			{ sessionId: SESSION_ID, verificationUrl: "http://build.reclaimprotocol.org/share" },
+		],
+		[
+			"a javascript: verificationUrl",
+			{ sessionId: SESSION_ID, verificationUrl: "javascript:alert(1)" },
+		],
+		["a null body", null],
+	])("fails session creation on %s", async (_label, body) => {
+		mockFetch(json(body));
 		const error = (await createReclaimFlow(BASE))._unsafeUnwrapErr();
 		expect(error.code).toBe("RECLAIM_SESSION_ENDPOINT_FAILED");
+	});
+
+	it.each([
+		["http://localhost:8080/share"],
+		["http://127.0.0.1/share"],
+	])("accepts a local http verificationUrl (%s)", async (verificationUrl) => {
+		mockFetch(json({ sessionId: SESSION_ID, verificationUrl }));
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		expect(session.requestUrl).toBe(verificationUrl);
 	});
 
 	it("navigates to the verification URL, polls the service, and returns transformed proofs", async () => {
@@ -150,13 +215,14 @@ describe("createReclaimFlow api: v2", () => {
 		const session = (
 			await createReclaimFlow({ ...BASE, onStatus: (s) => statuses.push(s.type) })
 		)._unsafeUnwrap();
-		const result = await session.start();
+		const result = await settle(session.start());
 
 		expect(result._unsafeUnwrap()).toEqual({
 			_socialName: "LinkedIn",
 			proofs: [{ onchain: "0xproof" }],
 			sessionId: SESSION_ID,
 		});
+		expect(assign).toHaveBeenCalledTimes(1);
 		expect(assign).toHaveBeenCalledWith(VERIFICATION_URL);
 		expect(reclaim.transformForOnchain).toHaveBeenCalledWith(PROOF);
 		expect(fetchMock.mock.calls.slice(1).map(([url]) => url)).toEqual([STATUS_URL, STATUS_URL]);
@@ -172,27 +238,74 @@ describe("createReclaimFlow api: v2", () => {
 		);
 	});
 
+	it("never polls faster than every 4000 ms", async () => {
+		const fetchMock = mockFetch(created(), status({ status: "pending" }));
+		const session = (await createReclaimFlow({ ...BASE, pollingIntervalMs: 1 }))._unsafeUnwrap();
+		session.start();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(3999);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		session.abort();
+	});
+
+	it("keeps a longer requested interval", async () => {
+		const fetchMock = mockFetch(created(), status({ status: "pending" }));
+		const session = (
+			await createReclaimFlow({ ...BASE, pollingIntervalMs: 10_000 })
+		)._unsafeUnwrap();
+		session.start();
+		await vi.advanceTimersByTimeAsync(9_999);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		session.abort();
+	});
+
+	it("returns the running poll on a second start(): one loop, one navigation", async () => {
+		const assign = vi.fn();
+		vi.stubGlobal("window", { location: { assign } });
+		const fetchMock = mockFetch(
+			created(),
+			status({ status: "pending" }),
+			status({ status: "success", proofs: [PROOF] }),
+		);
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		const first = session.start();
+		const second = session.start();
+		expect(second).toBe(first);
+
+		const [a, b] = await settle(Promise.all([first, second]));
+		expect(a._unsafeUnwrap()).toEqual(b._unsafeUnwrap());
+		expect(assign).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
 	it("transforms every proof", async () => {
 		mockFetch(
 			created(),
 			status({ status: "success", proofs: [PROOF, { ...PROOF, identifier: "0xsecond" }] }),
 		);
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		const result = (await session.start())._unsafeUnwrap();
+		const result = (await settle(session.start()))._unsafeUnwrap();
 		expect(result.proofs).toEqual([{ onchain: "0xproof" }, { onchain: "0xsecond" }]);
 	});
 
 	it("applies the GitHub empty-publicData check", async () => {
 		mockFetch(created(), status({ status: "success", proofs: [{ ...PROOF, publicData: {} }] }));
 		const session = (await createReclaimFlow({ ...BASE, platform: "github" }))._unsafeUnwrap();
-		expect((await session.start())._unsafeUnwrapErr().code).toBe("RECLAIM_PROOF_INVALID");
+		expect((await settle(session.start()))._unsafeUnwrapErr().code).toBe("RECLAIM_PROOF_INVALID");
 		expect(reclaim.transformForOnchain).not.toHaveBeenCalled();
 	});
 
 	it("fails a success that carries no proofs", async () => {
 		mockFetch(created(), status({ status: "success", proofs: [] }));
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		expect((await session.start())._unsafeUnwrapErr().code).toBe("RECLAIM_PROOF_GENERATION_FAILED");
+		expect((await settle(session.start()))._unsafeUnwrapErr().code).toBe(
+			"RECLAIM_PROOF_GENERATION_FAILED",
+		);
 	});
 
 	it.each([
@@ -207,7 +320,7 @@ describe("createReclaimFlow api: v2", () => {
 			status({ status: sessionStatus, reason: "why" }),
 		);
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		const error = (await session.start())._unsafeUnwrapErr();
+		const error = (await settle(session.start()))._unsafeUnwrapErr();
 		expect(error.code).toBe(code);
 		expect(error.context).toMatchObject({
 			sessionId: SESSION_ID,
@@ -219,51 +332,100 @@ describe("createReclaimFlow api: v2", () => {
 	it.each([404, 400])("maps a %i status read to RECLAIM_SESSION_NOT_FOUND", async (code) => {
 		mockFetch(created(), json({ error: "not_found" }, code));
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		expect((await session.start())._unsafeUnwrapErr().code).toBe("RECLAIM_SESSION_NOT_FOUND");
+		expect((await settle(session.start()))._unsafeUnwrapErr().code).toBe(
+			"RECLAIM_SESSION_NOT_FOUND",
+		);
 	});
 
 	it("fails on any other 4xx status read", async () => {
 		mockFetch(created(), json({ error: "forbidden" }, 403));
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		const error = (await session.start())._unsafeUnwrapErr();
+		const error = (await settle(session.start()))._unsafeUnwrapErr();
 		expect(error.code).toBe("RECLAIM_SESSION_ENDPOINT_FAILED");
 		expect(error.context).toMatchObject({ status: 403 });
 	});
 
-	it("keeps polling through 503, 429, 502, network errors and bad JSON, then succeeds", async () => {
+	it.each([
+		["a non-JSON 200 (e.g. an SPA fallback page)", new Response("<html></html>", { status: 200 })],
+		["a 200 with no status", json({ sessionId: SESSION_ID })],
+		["a 200 with a null body", json(null)],
+		["a 200 with an unknown status", status({ status: "verifying" })],
+	])("fails fast on %s", async (_label, response) => {
+		const fetchMock = mockFetch(created(), response);
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		const error = (await settle(session.start()))._unsafeUnwrapErr();
+		expect(error.code).toBe("RECLAIM_SESSION_ENDPOINT_FAILED");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps polling through 503, 502 and network errors, then succeeds", async () => {
 		const fetchMock = mockFetch(
 			created(),
 			json({ error: "unavailable" }, 503, { "Retry-After": "0" }),
-			json({ error: "rate_limited" }, 429),
 			new Response("<html>Bad gateway</html>", { status: 502 }),
 			new TypeError("fetch failed"),
-			new Response("not json", { status: 200 }),
 			status({ status: "success", proofs: [PROOF] }),
 		);
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-		const result = await session.start();
+		const result = await settle(session.start());
 		expect(result._unsafeUnwrap().proofs).toEqual([{ onchain: "0xproof" }]);
-		expect(fetchMock).toHaveBeenCalledTimes(7);
+		expect(fetchMock).toHaveBeenCalledTimes(5);
 	});
 
-	it("waits for Retry-After on a 429", async () => {
-		vi.useFakeTimers();
-		try {
-			const fetchMock = mockFetch(
-				created(),
-				json({ error: "rate_limited" }, 429, { "Retry-After": "7" }),
-				status({ status: "success", proofs: [PROOF] }),
-			);
-			const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
-			const pending = session.start();
-			await vi.advanceTimersByTimeAsync(6_000);
-			expect(fetchMock).toHaveBeenCalledTimes(2);
-			await vi.advanceTimersByTimeAsync(1_000);
-			expect((await pending).isOk()).toBe(true);
-			expect(fetchMock).toHaveBeenCalledTimes(3);
-		} finally {
-			vi.useRealTimers();
-		}
+	it("gives up after about two minutes of consecutive network errors and 5xx", async () => {
+		const fetchMock = mockFetch(created(), new TypeError("fetch failed"));
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		const error = (await settle(session.start()))._unsafeUnwrapErr();
+		expect(error.code).toBe("RECLAIM_SESSION_ENDPOINT_FAILED");
+		// BASE asks for 1 ms, clamped to 4000: ceil(120000 / 4000) = 30 reads.
+		expect(error.context).toMatchObject({ attempts: 30 });
+		expect(fetchMock).toHaveBeenCalledTimes(1 + 30);
+	});
+
+	it("resets the unreachable count after a good read", async () => {
+		const down = (n: number) => Array.from({ length: n }, () => new TypeError("fetch failed"));
+		mockFetch(
+			created(),
+			...down(29),
+			status({ status: "pending" }),
+			...down(29),
+			status({ status: "success", proofs: [PROOF] }),
+		);
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		expect((await settle(session.start())).isOk()).toBe(true);
+	});
+
+	it("waits out Retry-After on a 429, reports it, and does not count it as unreachable", async () => {
+		const statuses: ReclaimStatus[] = [];
+		const fetchMock = mockFetch(
+			created(),
+			json({ error: "rate_limited" }, 429, { "Retry-After": "7" }),
+			status({ status: "success", proofs: [PROOF] }),
+		);
+		const session = (
+			await createReclaimFlow({ ...BASE, onStatus: (s) => statuses.push(s) })
+		)._unsafeUnwrap();
+		const pending = session.start();
+		await vi.advanceTimersByTimeAsync(6_999);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(statuses).toContainEqual({ type: "rate_limited", retryAfterMs: 7000 });
+		await vi.advanceTimersByTimeAsync(1);
+		expect((await pending).isOk()).toBe(true);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("stops with RECLAIM_SESSION_EXPIRED once expiresAt plus the margin has passed", async () => {
+		// expiresAt is 12:00:00Z; the clock starts at 11:50:00Z; the margin is 2 minutes.
+		mockFetch(created(), status({ status: "pending" }));
+		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
+		let settledAt = 0;
+		const pending = Promise.resolve(session.start()).finally(() => {
+			settledAt = Date.now();
+		});
+		const error = (await settle(pending))._unsafeUnwrapErr();
+		expect(error.code).toBe("RECLAIM_SESSION_EXPIRED");
+		expect(settledAt).toBeGreaterThan(Date.parse("2026-12-22T12:02:00Z"));
+		expect(settledAt).toBeLessThanOrEqual(Date.parse("2026-12-22T12:02:05Z"));
 	});
 
 	it("resumes with sessionId by polling only: no session call, no navigation", async () => {
@@ -283,54 +445,56 @@ describe("createReclaimFlow api: v2", () => {
 		expect(session.requestUrl).toBe("");
 		expect(fetchMock).not.toHaveBeenCalled();
 
-		const result = await session.start();
+		const result = await settle(session.start());
 		expect(result._unsafeUnwrap().sessionId).toBe(SESSION_ID);
 		expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([STATUS_URL]);
 		expect(assign).not.toHaveBeenCalled();
 		expect(statuses).not.toContain("session_created");
 	});
 
-	it("stops polling when the AbortSignal fires, without waiting out the interval", async () => {
-		mockFetch(created(), status({ status: "pending" }));
+	it("stops at once when the AbortSignal fires mid-wait", async () => {
+		const fetchMock = mockFetch(created(), status({ status: "pending" }));
 		const controller = new AbortController();
 		const session = (
 			await createReclaimFlow({ ...BASE, signal: controller.signal, pollingIntervalMs: 60_000 })
 		)._unsafeUnwrap();
 
 		const pending = session.start();
-		setTimeout(() => controller.abort(), 5);
+		await vi.advanceTimersByTimeAsync(10);
+		controller.abort();
+		// No timer is advanced: the wait must end on the abort itself.
 		const error = (await pending)._unsafeUnwrapErr();
 		expect(error.code).toBe("RECLAIM_POLLING_ABORTED");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
-	it("stops polling on session.abort()", async () => {
+	it("stops at once on session.abort() mid-wait", async () => {
 		mockFetch(created(), status({ status: "pending" }));
 		const session = (
 			await createReclaimFlow({ ...BASE, pollingIntervalMs: 60_000 })
 		)._unsafeUnwrap();
 		const pending = session.start();
-		setTimeout(() => session.abort(), 5);
+		await vi.advanceTimersByTimeAsync(10);
+		session.abort();
 		expect((await pending)._unsafeUnwrapErr().code).toBe("RECLAIM_POLLING_ABORTED");
 	});
 
 	it("aborts an in-flight status read", async () => {
-		let release: () => void = () => {};
 		const fetchMock = vi.fn((url: string, init?: RequestInit) => {
 			if (url.endsWith("/v2/reclaim/sessions")) return Promise.resolve(created());
 			return new Promise<Response>((_resolve, reject) => {
 				init?.signal?.addEventListener("abort", () =>
 					reject(new DOMException("The operation was aborted.", "AbortError")),
 				);
-				release = () => _resolve(status({ status: "pending" }));
 			});
 		});
 		vi.stubGlobal("fetch", fetchMock);
 		const session = (await createReclaimFlow(BASE))._unsafeUnwrap();
 		const pending = session.start();
-		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 		session.abort();
 		expect((await pending)._unsafeUnwrapErr().code).toBe("RECLAIM_POLLING_ABORTED");
-		release();
 	});
 
 	it("does not poll at all when the signal is already aborted", async () => {

@@ -141,3 +141,7 @@ export const ZodLivenessSubmitParamsSchema = z.object({
 });
 
 export type LivenessSubmitParams = z.infer<typeof ZodLivenessSubmitParamsSchema>;
+
+// ── Orchestrator param schemas ───────────────────────────────────────────────
+
+export const ZodReclaimApiSchema = z.enum(["v1", "v2"]).optional();

@@ -41,7 +41,6 @@ export type {
 	LivenessFlowParams,
 	LivenessSession,
 	LivenessStatus,
-	ReclaimApi,
 	ReclaimFlowParams,
 	ReclaimLocale,
 	ReclaimProofResult,
