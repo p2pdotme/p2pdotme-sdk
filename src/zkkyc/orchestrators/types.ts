@@ -26,6 +26,13 @@ export type ReclaimLocale = "en" | "es" | "hi" | "id" | "pt";
 export type ReclaimTenant = "p2p" | "coinsme";
 
 /**
+ * Which reclaim-session-service API the flow uses. `"v1"` is the legacy Reclaim
+ * app flow; `"v2"` is Reclaim Builder, where the service receives the proof and
+ * the SDK polls the service for it.
+ */
+export type ReclaimApi = "v1" | "v2";
+
+/**
  * Single-object params for `createReclaimFlow`. Merges the app-level config
  * (sessionEndpoint, tenant) with the per-call options (platform, walletAddress,
  * callbacks, …) into one argument.
@@ -42,6 +49,13 @@ export interface ReclaimFlowParams {
 	readonly sessionEndpoint: string;
 	/** Selects the app's branding/copy on the session service. */
 	readonly tenant: ReclaimTenant;
+	/**
+	 * Session-service API. Defaults to `"v1"`. `"v2"` (Reclaim Builder) sends the
+	 * user to the service's verification URL and polls the service, not Reclaim.
+	 * Pass the same value when resuming with `sessionId`: a session from one API
+	 * is unknown to the other.
+	 */
+	readonly api?: ReclaimApi;
 
 	// ── Per-call options ──────────────────────────────────────────────
 	readonly platform: SocialPlatform;
@@ -85,9 +99,13 @@ export interface ReclaimProofResult {
 export interface ReclaimSession {
 	/** The Reclaim session id (empty until known when resuming). */
 	readonly sessionId: string;
-	/** URL to display as a QR code or open as a deep link. Empty when resuming an existing session. */
+	/** URL to display as a QR code or open as a deep link (v2: the service's verification URL). Empty when resuming an existing session. */
 	readonly requestUrl: string;
-	/** Triggers the in-app Reclaim flow (browser only) and polls until the proof is ready. Call on user action (e.g. button click). */
+	/**
+	 * Hands the user to Reclaim unless resuming (browser only: v1 triggers the
+	 * in-app flow, v2 navigates to `requestUrl`), then polls until the proof is
+	 * ready. Call on user action (e.g. button click).
+	 */
 	readonly start: () => ResultAsync<ReclaimProofResult, ZkkycError>;
 	/** Aborts an in-flight polling loop started by `start`. */
 	readonly abort: () => void;

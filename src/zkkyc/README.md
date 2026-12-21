@@ -112,6 +112,7 @@ Single-object `ReclaimFlowParams` (app-level config + per-call options merged):
 |-------|------|-------|
 | `sessionEndpoint` | `string` | Base URL of your reclaim-session-service |
 | `tenant` | `"p2p" \| "coinsme"` | Selects the app's copy on the service |
+| `api` | `"v1" \| "v2"` (default `"v1"`) | `"v2"` uses Reclaim Builder (below). Pass the same value when resuming |
 | `platform` | `"linkedin" \| "github" \| "x" \| "instagram" \| "facebook" \| "binance"` | — |
 | `walletAddress` | `Address` | Bound into the Reclaim context |
 | `redirectUrl` | `string?` | Required to start a session; service appends `?sessionId=…&socialPlatform=…` |
@@ -121,7 +122,28 @@ Single-object `ReclaimFlowParams` (app-level config + per-call options merged):
 | `signal` | `AbortSignal?` | Cancel polling |
 | `pollingIntervalMs` | `number` (default `5000`) | — |
 
-Errors: `PEER_DEPENDENCY_MISSING`, `RECLAIM_SESSION_ENDPOINT_FAILED`, `RECLAIM_POLLING_ABORTED`, `RECLAIM_PROOF_INVALID`, `VALIDATION_ERROR`, `ENCODING_ERROR`.
+Errors: `PEER_DEPENDENCY_MISSING`, `RECLAIM_SESSION_ENDPOINT_FAILED`, `RECLAIM_SESSION_NOT_FOUND`, `RECLAIM_PROOF_GENERATION_FAILED`, `RECLAIM_POLLING_ABORTED`, `RECLAIM_PROOF_INVALID`, `VALIDATION_ERROR`, plus the v2-only codes below.
+
+#### Reclaim Builder (`api: "v2"`)
+
+Reclaim is retiring the legacy app flow that `/v1` uses. With `api: "v2"` the flow calls the session service's `/v2/reclaim/sessions` routes instead; the params, the `ReclaimSession` shape and the `ReclaimProofResult` are unchanged, so an app opts in by adding one field.
+
+- `createReclaimFlow` POSTs the same body to `/v2/reclaim/sessions` and gets back Builder's `verificationUrl` (exposed as `requestUrl` and in `session_created`). The service has already put your `redirectUrl` on it, with `sessionId` and `socialPlatform` appended.
+- `session.start()` navigates the tab to `verificationUrl` (browser only; not when resuming), then polls `GET /v2/reclaim/sessions/:sessionId` every `pollingIntervalMs`. Builder sends the proof to the service, not to Reclaim's public session API.
+- After the redirect back, call `createReclaimFlow({ ...params, api: "v2", sessionId })` and `start()`: it only polls. A v1 session id is unknown to `/v2` and the other way round.
+- On `success` the proofs go through the same GitHub check and `transformForOnchain` as v1, so `@reclaimprotocol/js-sdk` is still a peer dependency.
+- 429 (honouring `Retry-After`), 503 and other 5xx, network errors and unreadable bodies are transient: polling continues. Terminal outcomes end it:
+
+| Service answer | Error code |
+|---|---|
+| `status: "rejected"` | `RECLAIM_VERIFICATION_REJECTED` |
+| `status: "error"`, or `success` with no proofs | `RECLAIM_PROOF_GENERATION_FAILED` |
+| `status: "cancelled"` | `RECLAIM_VERIFICATION_CANCELLED` |
+| `status: "expired"` | `RECLAIM_SESSION_EXPIRED` |
+| 404, or 400 for a malformed id | `RECLAIM_SESSION_NOT_FOUND` |
+| any other 4xx | `RECLAIM_SESSION_ENDPOINT_FAILED` |
+
+The service's `reason` is in the error's `context.reason`.
 
 > **The app secret never reaches the browser.** It is a private key whose address *is* the appId, and bundlers inline build-time env vars into shipped JS. `createReclaimFlow` calls your session service, which holds the secret, mints the proof request, and returns `toJsonString()` output — appId / providerId / sessionId / signature, no secret. The client rebuilds it with `fromJsonString`. The service also owns the providerId and the context message, so neither can be steered by whoever calls it.
 
@@ -149,8 +171,15 @@ type ZkkycErrorCode =
   | "VALIDATION_ERROR"
   | "ENCODING_ERROR"
   | "PEER_DEPENDENCY_MISSING"
-  | "RECLAIM_POLLING_ABORTED"
+  | "RECLAIM_INIT_FAILED"
+  | "RECLAIM_SESSION_ENDPOINT_FAILED"
+  | "RECLAIM_SESSION_NOT_FOUND"
+  | "RECLAIM_SESSION_EXPIRED" // v2
+  | "RECLAIM_PROOF_GENERATION_FAILED"
   | "RECLAIM_PROOF_INVALID"
+  | "RECLAIM_VERIFICATION_REJECTED" // v2
+  | "RECLAIM_VERIFICATION_CANCELLED" // v2
+  | "RECLAIM_POLLING_ABORTED"
   | "ZK_PASSPORT_QUERY_FAILED"
   | "ZK_PASSPORT_PROOF_INVALID";
 ```

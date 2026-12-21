@@ -152,7 +152,7 @@ SEON and FingerprintJS are direct deps — the SDK owns their lifecycle. Browser
 - **`prepareZkPassportRegister()`** — encodes calldata for ZK Passport registration.
 
 **UX flow orchestrators** (return proof data before tx preparation):
-- **`createReclaimFlow(params)`** — Reclaim social verification flow. Single-object params (app config + per-call options merged). Requires `@reclaimprotocol/js-sdk` peer dep.
+- **`createReclaimFlow(params)`** — Reclaim social verification flow. Single-object params (app config + per-call options merged). Requires `@reclaimprotocol/js-sdk` peer dep. `api: "v2"` (opt-in; default `"v1"`) uses the session service's Reclaim Builder routes: `start()` navigates to the service's `verificationUrl` and polls the service, not Reclaim.
 - **`createZkPassportFlow(params)`** — ZKPassport verification flow. Single-object params. Requires `@zkpassport/sdk` peer dep. `params.domain` is **required** — no default, to prevent impersonation.
 
 ## Git hooks
