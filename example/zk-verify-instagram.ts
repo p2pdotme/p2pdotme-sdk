@@ -35,6 +35,12 @@ const RECLAIM_BASE_URL = "";
 /** Where the service should send the user back. Its host must be on the service's allowlist. */
 const REDIRECT_URL = "http://localhost:5173/verify";
 const PLATFORM: SocialPlatform = "instagram"; // linkedin | github | x | instagram | facebook | binance
+/**
+ * "v1" = legacy Reclaim app flow (default). "v2" = Reclaim Builder: the URL
+ * printed below is Builder's verification link, and the proof is polled from
+ * the session service. Needs a service with /v2 turned on.
+ */
+const RECLAIM_API: "v1" | "v2" = "v1";
 
 const PRIVATE_KEY = "0x0000000000000000000000000000000000000000000000000000000000000000" as const; // fund this account; runs on mainnet
 
@@ -64,6 +70,7 @@ async function main(): Promise<void> {
 
 	step(1, "Configuration");
 	kv("Platform", PLATFORM);
+	kv("API", RECLAIM_API);
 	kv("Wallet", walletAddress);
 
 	// ── 2. Initialize the Reclaim session (on page load) ──────────────
@@ -71,6 +78,7 @@ async function main(): Promise<void> {
 	const sessionResult = await createReclaimFlow({
 		sessionEndpoint: RECLAIM_BASE_URL,
 		tenant: "p2p",
+		api: RECLAIM_API,
 		platform: PLATFORM,
 		walletAddress,
 		redirectUrl: REDIRECT_URL,
