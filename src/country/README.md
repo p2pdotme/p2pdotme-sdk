@@ -1,4 +1,4 @@
-# `@p2pdotme/sdk/country`
+# `@p2p-foundation/sdk/country`
 
 Country and currency configuration for the P2P.me SDK — payment methods, validators, field configs, and country metadata.
 
@@ -48,7 +48,7 @@ import {
   PAYMENT_ID_FIELDS,
   validateUPIId,
   validatePIXId,
-} from "@p2pdotme/sdk/country";
+} from "@p2p-foundation/sdk/country";
 
 // All active countries
 const active = COUNTRY_OPTIONS.filter((c) => !c.disabled);
@@ -108,7 +108,7 @@ import {
   usesPackedPaymentId,
   validateCatalogPaymentDraft,
   validateStoredPaymentId,
-} from "@p2pdotme/sdk/country";
+} from "@p2p-foundation/sdk/country";
 
 uploadsPaymentQR("PEN"); // true — seller may upload a Yape/Plin QR
 uploadsPaymentQR("VEN"); // true — seller may upload a Pago Móvil QR
@@ -165,7 +165,7 @@ import {
   serializeCompoundPaymentId,
   deserializeCompoundPaymentId,
   formatCompoundPaymentIdForDisplay,
-} from "@p2pdotme/sdk/country";
+} from "@p2p-foundation/sdk/country";
 
 const stored = serializeCompoundPaymentId("04121234567", "V12345678", "Banesco");
 // "04121234567|V12345678|Banesco"

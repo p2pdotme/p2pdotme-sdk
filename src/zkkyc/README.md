@@ -1,4 +1,4 @@
-# @p2pdotme/sdk/zkkyc
+# @p2p-foundation/sdk/zkkyc
 
 ZK-based KYC verification for P2P.me. Two layers:
 
@@ -40,7 +40,7 @@ to be registered separately on each, against the same contract address.
 ## Usage
 
 ```ts
-import { createZkkyc, createReclaimFlow } from "@p2pdotme/sdk/zkkyc";
+import { createZkkyc, createReclaimFlow } from "@p2p-foundation/sdk/zkkyc";
 import { createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";

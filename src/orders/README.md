@@ -1,13 +1,13 @@
-# @p2pdotme/sdk/orders
+# @p2p-foundation/sdk/orders
 
 The full order surface for P2P.me — reads (contract + subgraph), writes (layered `prepare`/`execute`), ECIES crypto, and a storage-agnostic relay identity resolver. Circle-selection routing lives inside as an internal implementation detail of `placeOrder`.
 
-USDC balance / allowance reads live in [`@p2pdotme/sdk/profile`](../profile/README.md) — use `profile.getUsdcAllowance({ owner })` to pre-flight before a SELL/PAY.
+USDC balance / allowance reads live in [`@p2p-foundation/sdk/profile`](../profile/README.md) — use `profile.getUsdcAllowance({ owner })` to pre-flight before a SELL/PAY.
 
 ## Usage
 
 ```ts
-import { createOrders } from "@p2pdotme/sdk/orders";
+import { createOrders } from "@p2p-foundation/sdk/orders";
 import { createPublicClient, createWalletClient, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
@@ -124,7 +124,7 @@ disable a button, never as the final word: the contract decides, and rejects
 with `DAILY_SELL_ORDER_PLACEMENT_LIMIT_EXCEEDED` /
 `DAILY_BUY_ORDER_PLACEMENT_LIMIT_EXCEEDED`.
 
-In React, prefer `usePlacementLimits` from `@p2pdotme/sdk/react` — it keeps the
+In React, prefer `usePlacementLimits` from `@p2p-foundation/sdk/react` — it keeps the
 counts fresh across address changes and the UTC-midnight reset, and hands back a
 `refresh()` to call once a placement lands.
 
@@ -270,7 +270,7 @@ Shipped adapters:
 import {
   createInMemoryRelayStore,     // default when no store is configured
   createLocalStorageRelayStore, // browser-only, opt-in
-} from "@p2pdotme/sdk/orders";
+} from "@p2p-foundation/sdk/orders";
 ```
 
 Resolution order inside the SDK when an action needs a relay identity:
@@ -289,7 +289,7 @@ import {
   decryptPaymentAddress,
   cipherParse,
   cipherStringify,
-} from "@p2pdotme/sdk/orders";
+} from "@p2p-foundation/sdk/orders";
 ```
 
 ECIES over secp256k1 with AES-GCM, wire-compatible with `eth-crypto`. `decryptPaymentAddress` returns just the plaintext message (the inner `{message, signature}` envelope is unwrapped for you).

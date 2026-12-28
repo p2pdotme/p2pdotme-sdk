@@ -1,6 +1,6 @@
 # routing (internal)
 
-> **Not a public subpath.** This module is an internal implementation detail of `orders/actions/place-order.ts`. It used to be exported as `@p2pdotme/sdk/order-routing` but was folded back into orders once `placeOrder.execute` became the primary entry point. Consumers interact with it transparently via `orders.placeOrder` — there is no public API here.
+> **Not a public subpath.** This module is an internal implementation detail of `orders/actions/place-order.ts`. It used to be exported as `@p2p-foundation/sdk/order-routing` but was folded back into orders once `placeOrder.execute` became the primary entry point. Consumers interact with it transparently via `orders.placeOrder` — there is no public API here.
 
 ## What it does
 
