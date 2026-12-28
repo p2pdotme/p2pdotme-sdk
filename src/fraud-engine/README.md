@@ -1,4 +1,4 @@
-# @p2pdotme/sdk/fraud-engine
+# @p2p-foundation/sdk/fraud-engine
 
 Fraud detection and risk scoring for P2P.me buy orders. Runs a server-side fraud check before an order is placed on-chain, then links the approved activity log to the resulting on-chain order ID.
 
@@ -31,7 +31,7 @@ Payloads are encrypted before leaving the browser and bound to the request via A
 ## Installation
 
 ```bash
-bun add @p2pdotme/sdk
+bun add @p2p-foundation/sdk
 ```
 
 The fraud engine pulls in `@fingerprintjs/fingerprintjs`, `@fingerprint/agent` and `@seontechnologies/seon-javascript-sdk` as direct dependencies — no extra setup required. `@fingerprint/agent` is loaded lazily, only when the engine turns Fingerprint Pro on.
@@ -55,7 +55,7 @@ When the engine serves the page through one of our Fingerprint proxy subdomains 
 Pass `fraudEngine` config to `SdkProvider` and read the instance via the no-arg `useFraudEngine()` hook. The SDK creates the instance once, calls `init()` on mount, and exposes it on context alongside `profile`, `prices`, and `orders`.
 
 ```tsx
-import { SdkProvider, useFraudEngine } from "@p2pdotme/sdk/react";
+import { SdkProvider, useFraudEngine } from "@p2p-foundation/sdk/react";
 
 function App() {
   return (
@@ -106,7 +106,7 @@ function BuyFlow() {
 ### Non-React
 
 ```ts
-import { createFraudEngine } from "@p2pdotme/sdk/fraud-engine";
+import { createFraudEngine } from "@p2p-foundation/sdk/fraud-engine";
 
 const fraudEngine = createFraudEngine({
   apiUrl: FRAUD_ENGINE_API_URL,
@@ -149,7 +149,7 @@ void fraudEngine.captureDevice({ signer, trigger: "buy_order", source: "my-app" 
 
 Returns `{ status: "sent" | "disabled" | "skipped" | "unavailable" | "failed", eventId?, reason? }`. Each successful identification is billed, so call it when the user commits to the buy, not on page load. The engine decides which triggers it wants (`skipped` otherwise) and can switch capture off per site without an SDK release.
 
-Custom integrations that don't use `createFraudEngine` can import the standalone `captureDevice({ apiUrl, signer, trigger, ... })` from `@p2pdotme/sdk/fraud-engine`. Pass `signedHeaders` (the `X-Signer-Address`, `X-Signature` and `X-Timestamp` headers your screening request was signed with, or a promise of them) so the wallet isn't asked to sign a second message; without it the capture signs its own. `processBuyOrder` and `checkBuyOrder` already reuse the screening's signature.
+Custom integrations that don't use `createFraudEngine` can import the standalone `captureDevice({ apiUrl, signer, trigger, ... })` from `@p2p-foundation/sdk/fraud-engine`. Pass `signedHeaders` (the `X-Signer-Address`, `X-Signature` and `X-Timestamp` headers your screening request was signed with, or a promise of them) so the wallet isn't asked to sign a second message; without it the capture signs its own. `processBuyOrder` and `checkBuyOrder` already reuse the screening's signature.
 
 ### `logFingerprint({ signer })`
 

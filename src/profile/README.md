@@ -1,15 +1,15 @@
-# @p2pdotme/sdk/profile
+# @p2p-foundation/sdk/profile
 
 User-scoped reads for P2P.me: USDC balance, USDC allowance to the Diamond, combined balances (USDC + fiat equivalent), and per-address tx limits.
 
-Currency/protocol config (price config, reputation-per-USDC ratio) lives in [`@p2pdotme/sdk/prices`](../prices/README.md).
+Currency/protocol config (price config, reputation-per-USDC ratio) lives in [`@p2p-foundation/sdk/prices`](../prices/README.md).
 
 ## Usage
 
 ### React
 
 ```tsx
-import { SdkProvider, useProfile } from "@p2pdotme/sdk/react";
+import { SdkProvider, useProfile } from "@p2p-foundation/sdk/react";
 
 function App() {
   return (
@@ -44,7 +44,7 @@ function BalanceDisplay() {
 ### Non-React
 
 ```ts
-import { createProfile } from "@p2pdotme/sdk/profile";
+import { createProfile } from "@p2p-foundation/sdk/profile";
 
 const profile = createProfile({
   publicClient,

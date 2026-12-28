@@ -1,4 +1,8 @@
-# @p2pdotme/sdk
+# @p2p-foundation/sdk
+
+> **Adding USDC cash-outs, payment links or a checkout to your app? Start at [p2pkit.com](https://p2pkit.com).** You don't need this package for that. It's the code inside our own apps. Questions: info@p2pkit.com.
+>
+> **Already using it as `@p2pdotme/sdk`?** That name gets no more updates. Install `@p2p-foundation/sdk` instead: the import paths are the same after the name.
 
 Multi-module TypeScript SDK for P2P.me. Published as a single package with subpath exports.
 
@@ -9,13 +13,13 @@ Multi-module TypeScript SDK for P2P.me. Published as a single package with subpa
 ## Installation
 
 ```bash
-bun add @p2pdotme/sdk
+bun add @p2p-foundation/sdk
 ```
 
 Peer dependencies (all optional):
 
 ```bash
-bun add react                            # only for @p2pdotme/sdk/react
+bun add react                            # only for @p2p-foundation/sdk/react
 bun add @reclaimprotocol/js-sdk          # only for zkkyc Reclaim flow
 bun add @zkpassport/sdk                  # only for zkkyc ZK Passport flow
 ```
@@ -24,22 +28,22 @@ bun add @zkpassport/sdk                  # only for zkkyc ZK Passport flow
 
 | Import | Description |
 |--------|-------------|
-| `@p2pdotme/sdk` | Shared types, `SdkError`, `VERSION` |
-| `@p2pdotme/sdk/orders` | [Order reads + writes](./src/orders/README.md) — `getOrder`, `getOrders`, `getFeeConfig`, `getPlacementLimits`, and `prepare`/`execute` pairs for `placeOrder`, `cancelOrder`, `setSellOrderUpiWithFiat`, `raiseDispute`, `approveUsdc` |
-| `@p2pdotme/sdk/prices` | [Currency price config](./src/prices/README.md) — `getPriceConfig`, `getReputationPerUsdcLimit` |
-| `@p2pdotme/sdk/profile` | [User-scoped reads](./src/profile/README.md) — USDC balance, USDC allowance, fiat conversion, tx limits |
-| `@p2pdotme/sdk/qr-parsers` | [QR code parsers](./src/qr-parsers/README.md) for UPI, QRIS, PIX, MercadoPago, Pago Movil |
-| `@p2pdotme/sdk/fraud-engine` | [Fraud detection](./src/fraud-engine/README.md), device fingerprinting, SEON integration |
-| `@p2pdotme/sdk/zkkyc` | [ZK KYC](./src/zkkyc/README.md) — Reclaim, Anon Aadhaar, ZK Passport |
-| `@p2pdotme/sdk/country` | [Country & currency config](./src/country/README.md) — payment methods, validators, field configs |
-| `@p2pdotme/sdk/react` | Unified React provider (`SdkProvider`) + hooks |
+| `@p2p-foundation/sdk` | Shared types, `SdkError`, `VERSION` |
+| `@p2p-foundation/sdk/orders` | [Order reads + writes](./src/orders/README.md) — `getOrder`, `getOrders`, `getFeeConfig`, `getPlacementLimits`, and `prepare`/`execute` pairs for `placeOrder`, `cancelOrder`, `setSellOrderUpiWithFiat`, `raiseDispute`, `approveUsdc` |
+| `@p2p-foundation/sdk/prices` | [Currency price config](./src/prices/README.md) — `getPriceConfig`, `getReputationPerUsdcLimit` |
+| `@p2p-foundation/sdk/profile` | [User-scoped reads](./src/profile/README.md) — USDC balance, USDC allowance, fiat conversion, tx limits |
+| `@p2p-foundation/sdk/qr-parsers` | [QR code parsers](./src/qr-parsers/README.md) for UPI, QRIS, PIX, MercadoPago, Pago Movil |
+| `@p2p-foundation/sdk/fraud-engine` | [Fraud detection](./src/fraud-engine/README.md), device fingerprinting, SEON integration |
+| `@p2p-foundation/sdk/zkkyc` | [ZK KYC](./src/zkkyc/README.md) — Reclaim, Anon Aadhaar, ZK Passport |
+| `@p2p-foundation/sdk/country` | [Country & currency config](./src/country/README.md) — payment methods, validators, field configs |
+| `@p2p-foundation/sdk/react` | Unified React provider (`SdkProvider`) + hooks |
 
 Circle-selection routing is an internal implementation detail of `placeOrder` — it is **not** exposed as a public subpath.
 
 ## Quick Start
 
 ```tsx
-import { SdkProvider, useOrders, useProfile } from "@p2pdotme/sdk/react";
+import { SdkProvider, useOrders, useProfile } from "@p2p-foundation/sdk/react";
 import { createPublicClient, createWalletClient, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
@@ -121,7 +125,7 @@ Every revert from the P2P.me Diamond can be decoded to a typed code and a ready-
 import {
   parseContractError,
   getContractErrorMessage,
-} from "@p2pdotme/sdk/orders";
+} from "@p2p-foundation/sdk/orders";
 
 // 1. Decode a raw revert (viem error, hex selector, or nested cause)
 //    → returns a ContractErrorCode string, or null if unknown

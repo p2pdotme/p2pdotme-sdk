@@ -1,4 +1,4 @@
-# @p2pdotme/sdk/prices
+# @p2p-foundation/sdk/prices
 
 Currency and protocol-config reads for P2P.me. Everything in this module is **currency-scoped** — no user context, no wallet.
 
@@ -7,7 +7,7 @@ Currency and protocol-config reads for P2P.me. Everything in this module is **cu
 ### React
 
 ```tsx
-import { SdkProvider, usePrices } from "@p2pdotme/sdk/react";
+import { SdkProvider, usePrices } from "@p2p-foundation/sdk/react";
 
 function App() {
   return (
@@ -38,7 +38,7 @@ function PriceTicker() {
 ### Non-React
 
 ```ts
-import { createPrices } from "@p2pdotme/sdk/prices";
+import { createPrices } from "@p2p-foundation/sdk/prices";
 
 const prices = createPrices({
   publicClient,
